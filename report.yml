@@ -1,0 +1,52 @@
+---
+- name: Display Linux capacity and platform facts
+  hosts: all
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Gather platform and hardware facts without network discovery
+      ansible.builtin.setup:
+        gather_subset:
+          - "!all"
+          - min
+          - hardware
+        filter:
+          - ansible_system
+          - ansible_distribution
+          - ansible_distribution_version
+          - ansible_kernel
+          - ansible_memtotal_mb
+          - ansible_processor_vcpus
+          - ansible_mounts
+
+    - name: Require Linux and a valid warning threshold
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.system == 'Linux'
+          - (warn_percent | default(85) | int) > 0
+          - (warn_percent | default(85) | int) <= 100
+
+    - name: Report OS and compute capacity
+      ansible.builtin.debug:
+        msg:
+          os: "{{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+          kernel: "{{ ansible_facts.kernel }}"
+          memory_mb: "{{ ansible_facts.memtotal_mb | default('unknown') }}"
+          vcpus: "{{ ansible_facts.processor_vcpus | default('unknown') }}"
+
+    - name: Report whether the root filesystem is visible
+      ansible.builtin.debug:
+        msg: "Root filesystem data unavailable"
+      when: (ansible_facts.mounts | default([]) | selectattr('mount', 'equalto', '/') | list | length) == 0
+
+    - name: Show root filesystem capacity
+      ansible.builtin.debug:
+        msg: "{{ item.mount }} used={{ used_pct | float | round(1) }}% status={{ 'WARN' if used_pct | float >= warn_percent | default(85) | int else 'OK' }}"
+      vars:
+        used_pct: "{{ 100 * (1 - item.size_available / item.size_total) }}"
+      loop: "{{ ansible_facts.mounts | default([]) }}"
+      loop_control:
+        label: "{{ item.mount }}"
+      when:
+        - item.mount == '/'
+        - item.size_total > 0
